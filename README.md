@@ -68,15 +68,43 @@ connection logs `incoming=true/false` (whether the headset initiated the link)
 to find out whether that flag is a usable hint. Until then, use **Connect …
 Now** or **Pause**.
 
+## Development
+
+```sh
+swift test       # unit tests (Swift Testing)
+./build.sh       # app bundle
+```
+
+The Bluetooth and AppKit code can't run in CI, so everything that can be
+tested without hardware (history, retry policy, formatting) lives in
+`BlukickCore` and is covered by `Tests/`.
+
+CI (GitHub Actions):
+
+- **CI**: `swift test` and `./build.sh` on macOS for every push to `main` and
+  every pull request.
+- **zizmor**: static security audit of the workflows. Run it locally with
+  `zizmor --persona pedantic .`.
+- **Dependabot**: weekly grouped updates of the workflows' actions, with a
+  7-day cooldown before adopting a new release.
+
+Workflows pin actions to full commit SHAs, start from `permissions: {}` and
+grant each job only `contents: read`, and check out without persisting
+credentials.
+
 ## Layout
 
 ```
-Sources/Blukick/
-  main.swift      app delegate: watching, disconnecting, menu
-  History.swift   last-24h connection history (UserDefaults)
-  Log.swift       file logger
+Sources/Blukick/          the app (needs Bluetooth and AppKit)
+  main.swift              app delegate: watching, disconnecting, menu
+  Log.swift               file logger
+Sources/BlukickCore/      pure logic, unit tested
+  History.swift           last-24h connection history
+  Policy.swift            retry policy, address and error-code formatting
+Tests/BlukickCoreTests/   tests for BlukickCore
 Resources/Info.plist
-build.sh          builds the .app bundle
+build.sh                  builds the .app bundle
+.github/                  CI, zizmor and Dependabot configuration
 ```
 
 ## License

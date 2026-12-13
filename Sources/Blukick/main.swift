@@ -1,6 +1,7 @@
 import AppKit
 import IOBluetooth
 import ServiceManagement
+import BlukickCore
 
 /// Menu bar app that keeps chosen Bluetooth devices paired but disconnected.
 ///
@@ -103,8 +104,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private static let maxAttempts = 3
-
     private func startKick(_ device: IOBluetoothDevice) {
         let addr = address(device)
         guard isGuarded(device), device.isConnected(), !inFlight.contains(addr) else { return }
@@ -119,18 +118,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let name = displayName(device)
         let result = device.closeConnection()
         if result != kIOReturnSuccess {
-            Log.write("attempt \(attempt): \(name): closeConnection returned \(hex(result))")
+            Log.write("attempt \(attempt): \(name): closeConnection returned \(hexCode(result))")
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
             guard let self else { return }
-            if !device.isConnected() {
-                self.finish(device, outcome: .disconnected(attempts: attempt))
-            } else if !self.isGuarded(device) {
-                self.finish(device, outcome: .allowed)  // paused or unticked meanwhile
-            } else if attempt < Self.maxAttempts {
-                self.kick(device, attempt: attempt + 1)
-            } else {
-                self.finish(device, outcome: .failed(attempts: attempt, code: result == kIOReturnSuccess ? nil : hex(result)))
+            switch KickPolicy.next(
+                stillConnected: device.isConnected(),
+                stillGuarded: self.isGuarded(device),
+                attempt: attempt,
+                lastCode: result == kIOReturnSuccess ? nil : hexCode(result)
+            ) {
+            case .retry: self.kick(device, attempt: attempt + 1)
+            case .done(let outcome): self.finish(device, outcome: outcome)
             }
         }
     }
@@ -144,10 +143,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             lastError = nil
         }
         Log.write("\(displayName(device)): \(outcome.text)")
-    }
-
-    private func hex(_ code: IOReturn) -> String {
-        String(format: "0x%08x", UInt32(bitPattern: code))
     }
 
     // MARK: - Devices
@@ -190,8 +185,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
         } else {
             inUse.remove(addr)
-            history.add(device: displayName(device), outcome: .connectFailed(code: hex(status)))
-            lastError = "\(displayName(device)): could not connect (\(hex(status)))"
+            history.add(device: displayName(device), outcome: .connectFailed(code: hexCode(status)))
+            lastError = "\(displayName(device)): could not connect (\(hexCode(status)))"
             Log.write(lastError!)
         }
     }
@@ -211,7 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func address(_ device: IOBluetoothDevice) -> String {
-        (device.addressString ?? "").uppercased().replacingOccurrences(of: "-", with: ":")
+        normalizeAddress(device.addressString ?? "")
     }
 
     private func displayName(_ device: IOBluetoothDevice) -> String {
@@ -313,11 +308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let time = DateFormatter()
         time.timeStyle = .short
         for event in events.reversed() {  // newest first
-            let day = Calendar.current.isDateInToday(event.date) ? "" : "yesterday "
-            let line = NSMenuItem(
-                title: "\(event.outcome.symbol)  \(day)\(time.string(from: event.date))  \(event.device): \(event.outcome.text)",
-                action: nil, keyEquivalent: ""
-            )
+            let line = NSMenuItem(title: event.menuLine(now: Date(), time: time), action: nil, keyEquivalent: "")
             line.isEnabled = false
             sub.addItem(line)
         }
