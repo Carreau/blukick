@@ -78,3 +78,7 @@ Sources/Blukick/
 Resources/Info.plist
 build.sh          builds the .app bundle
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE).
