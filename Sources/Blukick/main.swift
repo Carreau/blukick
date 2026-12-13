@@ -231,28 +231,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         header.isEnabled = false
         menu.addItem(header)
 
+        // Ticked devices stay in the main menu; the rest go in a submenu to keep it short.
         let devices = pairedDevices()
-        if devices.isEmpty {
-            let none = NSMenuItem(title: "No paired devices", action: nil, keyEquivalent: "")
+        let guardedNow = guarded
+        let (ticked, others) = (devices.filter { guardedNow.contains(address($0)) },
+                                devices.filter { !guardedNow.contains(address($0)) })
+        if ticked.isEmpty {
+            let none = NSMenuItem(title: "None (pick below)", action: nil, keyEquivalent: "")
             none.isEnabled = false
             menu.addItem(none)
         }
-        let guardedNow = guarded
-        for device in devices {
-            let title = displayName(device) + (device.isConnected() ? "  (connected)" : "")
-            let item = NSMenuItem(title: title, action: #selector(toggleDevice(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = address(device)
-            item.state = guardedNow.contains(address(device)) ? .on : .off
-            item.toolTip = address(device)
-            menu.addItem(item)
+        for device in ticked {
+            menu.addItem(deviceToggleItem(device, on: true))
         }
+        let more = NSMenuItem(title: ticked.isEmpty ? "Paired Devices" : "Other Paired Devices",
+                              action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        if others.isEmpty {
+            let none = NSMenuItem(title: "No other paired devices", action: nil, keyEquivalent: "")
+            none.isEnabled = false
+            sub.addItem(none)
+        }
+        for device in others {
+            sub.addItem(deviceToggleItem(device, on: false))
+        }
+        more.submenu = sub
+        menu.addItem(more)
 
         // Use a guarded headset on this Mac until it next disconnects.
-        let guardedDevices = devices.filter { guardedNow.contains(address($0)) }
-        if !guardedDevices.isEmpty {
+        if !ticked.isEmpty {
             menu.addItem(.separator())
-            for device in guardedDevices {
+            for device in ticked {
                 let addr = address(device)
                 let inUseNow = inUse.contains(addr) && device.isConnected()
                 let item = NSMenuItem(
@@ -292,7 +301,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
 
+        menu.addItem(.separator())
+        menu.addItem(versionItem())
         menu.addItem(NSMenuItem(title: "Quit Blukick", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+    }
+
+    private func deviceToggleItem(_ device: IOBluetoothDevice, on: Bool) -> NSMenuItem {
+        let title = displayName(device) + (device.isConnected() ? "  (connected)" : "")
+        let item = NSMenuItem(title: title, action: #selector(toggleDevice(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = address(device)
+        item.state = on ? .on : .off
+        item.toolTip = address(device)
+        return item
+    }
+
+    /// "Blukick 0.1 (abc1234)": the commit is stamped into Info.plist by build.sh.
+    private func versionItem() -> NSMenuItem {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let version = info["CFBundleShortVersionString"] as? String ?? "dev"
+        let commit = info["BlukickCommit"] as? String ?? "unknown commit"
+        let item = NSMenuItem(title: "Blukick \(version) (\(commit))", action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        return item
     }
 
     /// Read-only submenu: one line per connection of a guarded device in the last 24h.
